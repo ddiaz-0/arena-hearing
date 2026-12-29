@@ -187,16 +187,22 @@ layers.
 
 `team_belief/` holds one belief over several callers, built from the bearings
 that stopped listeners heard. No node runs it yet. The belief is an intensity
-over the free and unknown cells of the map built during the search. Its sum is
-the number of callers not yet found: `team_belief.callers` minus the callers
-found, but never less than `team_belief.min_callers`.
+over the free cells of the map built during the search and the unknown cells
+behind its frontiers. Its sum is the number of callers not yet found:
+`team_belief.callers` minus the callers found, but never less than
+`team_belief.min_callers`.
 
 - `graph.py`: the doorway graph. Openings and frontiers, detected with the
   `driver.opening_*` and `driver.min_frontier_cells` defaults, are its doorways.
-  Rooms are the free cells between them, and all unknown cells form one more
-  room. A listener hears a cell in its own room directly. It hears any other
-  cell through the first doorway on the route from the listener to that cell.
+  Rooms are the free cells between them, and the unknown cells behind the
+  frontiers form one more room. A listener hears a cell in its own room directly.
+  It hears any other cell through the first doorway on the route from the
+  listener to that cell.
   A listener standing in a doorway hears both rooms of that doorway directly.
+  A cell the listener sees over free cells, for example through a door, is heard
+  from where it is, but still costs the loss of the doorway. Openings are
+  axis-aligned gaps, so a map whose walls run at an angle to its axes gives
+  wrong rooms.
 - `hearing.py`: the margin of a call over ambient noise, the listener's own
   drivetrain and any worker robots, and the logistic chance of hearing it.
   Each doorway on the route costs `team_belief.hearing.opening_loss_db`.
@@ -205,13 +211,15 @@ found, but never less than `team_belief.min_callers`.
   it there, times `team_belief.floor + exp(-e^2 / 2 s^2)`. Here `e` is the
   angle between the bearing and the direction the cell's call arrives from,
   and `s` is `team_belief.spread_deg`. Silence for `dt` multiplies each cell
-  by `exp(-chance * dt / period)`. The period is `team_belief.call_period_s`
-  until two calls are heard, then the mean gap between heard calls. The log
-  belief fades to uniform with `team_belief.fade_s`.
-- `contestants()` builds the three beliefs compared in the study:
+  by `exp(-chance * dt / period)`, while the belief fades. The period is
+  `team_belief.call_period_s` until two calls are heard, then the mean gap
+  between heard calls. The log belief fades to uniform with
+  `team_belief.fade_s`.
+- `contestants()` builds the three beliefs to compare:
   - `doorway_graph`: the update above, on the doorway graph.
   - `free_space`: the same update, but every cell is heard directly over its
-    straight-line distance.
+    straight-line distance. It differs from `doorway_graph` in the direction and
+    in the loudness, since no doorway costs it anything.
   - `per_robot`: one doorway-graph belief per listener, fed only that
     listener's own bearings. Each room weighs what the most confident robot
     gives it.
@@ -221,18 +229,21 @@ A bearing log is a directory with these files:
 | File | Content |
 |---|---|
 | `listens.parquet` | `listener`, `start_s`, `end_s`, `x`, `y`: where each listener stood, and when |
-| `bearings.parquet` | `listener`, `call`, `caller`, `t_s`, `bearing_rad` (map frame): every heard call |
+| `bearings.parquet` | `listener`, `call` (unique in the log), `caller`, `t_s`, `bearing_rad` (map frame): every heard call |
 | `callers.parquet` | `caller`, `x`, `y`: caller truth, may be empty |
-| `map.npz` | occupancy map, in the layout of `tools/replay_belief.py` |
+| `map.npz` | the one occupancy map of the log, in the layout of `tools/replay_belief.py` plus `occupied_threshold` |
 
 `python3 arena_hearing/tools/replay_team_belief.py LOG [--out fig.png]`
 (from a source checkout) replays one log through all three beliefs. `LOG` is
 such a directory, or the CSV of an offline pilot render with the `world.yaml`
 of its world beside it (`pilot.py`). The CSV has no clock, so its calls are
-placed 10 s apart. `tests/data/method_figure` holds the render of the paper's
-method figure: 20 calls of one caller, heard by three listeners. It prints,
-for each belief, the share of calls heard at two or more openings after which
-the callers' rooms held the most belief.
+placed 10 s apart. The tool prints, for each belief, the share of calls heard at
+two or more different openings after which the callers' rooms held the most
+belief. A listener listens at the nearest opening of its own room.
+
+`tests/data/method_figure` holds one such render: 20 calls of one caller, heard
+by three listeners. One of them stands in the caller's room, so all three beliefs
+find the room after every call and this log does not rank them.
 
 ## Search driver
 

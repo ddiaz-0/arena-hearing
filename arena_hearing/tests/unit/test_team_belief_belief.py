@@ -12,7 +12,7 @@ from arena_hearing.params import HearingModelGroup, TeamBeliefGroup
 from arena_hearing.team_belief.belief import CallPeriod, PerRobotBelief, TeamBelief, TeamBeliefConfig, contestants
 from arena_hearing.search.frontiers import MapGrid
 from arena_hearing.team_belief.graph import DoorwayGraph, free_space_routes
-from arena_hearing.team_belief.hearing import HearingModel
+from arena_hearing.team_belief.hearing import HearingModel, Worker
 
 L1 = (5.0, 1.0)
 L2 = (9.0, 7.0)
@@ -139,3 +139,79 @@ def test_the_call_period_becomes_the_mean_gap_between_heard_calls() -> None:
     for t in (0.0, 0.2, 10.0, 10.3, 20.0):
         period.heard(t)
     assert period.value == pytest.approx(10.0)
+
+
+def test_one_long_silence_equals_many_short_ones(building: Callable[[], MapGrid], doorway_graph: Graph) -> None:
+    graph = doorway_graph(building())
+    once, often = _doorway_belief(graph), _doorway_belief(graph)
+    once.fade(600.0)
+    once.silence("l1", L1, 600.0)
+    for _ in range(600):
+        often.fade(1.0)
+        often.silence("l1", L1, 1.0)
+    np.testing.assert_allclose(once.intensity(), often.intensity(), rtol=1e-6)
+
+
+def test_the_bearing_decides_between_two_rooms_heard_equally_well(building: Callable[[], MapGrid], doorway_graph: Graph, doors: Doors) -> None:
+    graph = doorway_graph(building())
+    middle = (6.0, 1.0)
+    for door, caller in (("b", CALLER_B), ("c", (10.5, 5.0))):
+        belief = _doorway_belief(graph)
+        belief.hear("l1", middle, _toward(middle, doors[door]), 0.0)
+        assert belief.best_rooms(1) == (graph.room_at(caller),)
+
+
+def test_a_bearing_just_past_west_matches_a_cell_just_before_it(building: Callable[[], MapGrid], doorway_graph: Graph) -> None:
+    graph = doorway_graph(building())
+    belief = _doorway_belief(graph)
+    belief.hear("l1", L1, math.radians(-179.0), 0.0)
+    intensity = belief.intensity()
+    assert intensity[graph.cell_of((1.0, 1.05))] > 5.0 * intensity[graph.cell_of((9.0, 1.05))]
+
+
+def test_silence_beside_a_loud_worker_lowers_the_belief_less(building: Callable[[], MapGrid], doorway_graph: Graph) -> None:
+    graph = doorway_graph(building())
+    near = graph.cell_of((5.5, 1.0))
+    quiet, masked = _doorway_belief(graph), _doorway_belief(graph)
+    quiet.silence("l1", L1, 30.0)
+    masked.silence("l1", L1, 30.0, workers=(Worker(xy=(6.0, 1.0), level_db=90.0),))
+    assert quiet.intensity()[near] < masked.intensity()[near]
+
+
+def test_silence_weighs_more_once_calls_are_heard_to_come_often(building: Callable[[], MapGrid], doorway_graph: Graph, doors: Doors) -> None:
+    graph = doorway_graph(building())
+    drops = []
+    for gap in (5.0, 50.0):
+        belief = _doorway_belief(graph)
+        for t in (0.0, gap):
+            belief.hear("l1", L1, _toward(L1, doors["b"]), t)
+        near, far = graph.cell_of((5.5, 1.0)), graph.cell_of((1.0, 7.5))
+        before = belief.intensity()
+        belief.silence("l1", L1, 10.0)
+        after = belief.intensity()
+        drops.append((after[near] / after[far]) / (before[near] / before[far]))
+    assert drops[0] < drops[1]
+
+
+def test_a_robot_that_reports_after_a_find_starts_with_the_callers_left(building: Callable[[], MapGrid], doorway_graph: Graph) -> None:
+    graph = doorway_graph(building())
+    belief = PerRobotBelief(lambda: _doorway_belief(graph, callers=2.0))
+    belief.silence("l1", L1, 1.0)
+    belief.find()
+    belief.silence("l2", L2, 1.0)
+    assert [float(robot.intensity().sum()) for robot in belief.beliefs.values()] == pytest.approx([1.0, 1.0])
+
+
+def test_a_belief_per_robot_without_reports_is_the_uniform_prior(building: Callable[[], MapGrid], doorway_graph: Graph) -> None:
+    graph = doorway_graph(building())
+    np.testing.assert_allclose(PerRobotBelief(lambda: _doorway_belief(graph)).room_mass(), _doorway_belief(graph).room_mass())
+
+
+def test_the_belief_of_a_lone_robot_equals_the_team_belief(building: Callable[[], MapGrid], doorway_graph: Graph, doors: Doors) -> None:
+    graph = doorway_graph(building())
+    team, robots = _doorway_belief(graph), PerRobotBelief(lambda: _doorway_belief(graph))
+    for belief in (team, robots):
+        belief.hear("l1", L1, _toward(L1, doors["b"]), 0.0)
+        belief.fade(30.0)
+        belief.silence("l1", L1, 30.0)
+    np.testing.assert_allclose(robots.room_mass(), team.room_mass())

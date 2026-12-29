@@ -4,11 +4,12 @@ import csv
 import math
 from pathlib import Path
 
+import attrs
 import pytest
 from arena_rclpy_mixins.params import configure
 
 from arena_hearing.params import HearingModelGroup, TeamBeliefGroup
-from arena_hearing.team_belief.belief import TeamBeliefConfig, contestants
+from arena_hearing.team_belief.belief import CallPeriod, TeamBelief, TeamBeliefConfig, contestants
 from arena_hearing.team_belief.graph import default_graph
 from arena_hearing.team_belief.hearing import HearingModel
 from arena_hearing.team_belief.log import BearingLog
@@ -69,6 +70,27 @@ def test_every_belief_replays_the_method_figure_log_into_the_callers_room(method
     assert share(scores, belief) == 1.0
 
 
+def test_turned_bearings_move_the_belief_of_the_method_figure_away_from_the_caller(method_figure: BearingLog) -> None:
+    graph = default_graph(method_figure.grid)
+    caller = method_figure.callers[0]
+    cell = graph.cell_of((caller.x, caller.y))
+    turned = BearingLog(grid=method_figure.grid, listens=method_figure.listens, bearings=tuple(attrs.evolve(b, bearing_rad=b.bearing_rad + math.pi) for b in method_figure.bearings), callers=method_figure.callers)
+    at_caller = []
+    for log in (method_figure, turned):
+        belief = TeamBelief(graph, graph.routes, configure(HearingModel, HearingModelGroup), configure(TeamBeliefConfig, TeamBeliefGroup))
+        replay(log, graph, {"team": belief})
+        at_caller.append(float(belief.intensity()[cell]))
+    assert at_caller[0] > 10.0 * at_caller[1]
+
+
+def test_the_default_call_period_counts_every_call_of_the_method_figure_once(method_figure: BearingLog) -> None:
+    period = CallPeriod(prior_s=15.0, same_call_s=TeamBeliefGroup.SAME_CALL_S.default)
+    for _, bearings in method_figure.calls():
+        for bearing in bearings:
+            period.heard(bearing.t_s)
+    assert period.value == pytest.approx(10.0, abs=0.1)
+
+
 def test_the_method_figure_replay_is_deterministic(method_figure: BearingLog) -> None:
     assert _replay(method_figure) == _replay(method_figure)
 
@@ -88,3 +110,9 @@ def test_calls_are_spaced_by_the_call_period() -> None:
     first, second = (bearings[0].t_s for _, bearings in log.calls()[:2])
     assert second - first == pytest.approx(4.0, abs=0.1)
     assert all(math.isclose(listen.end_s, 80.0) for listen in log.listens)
+
+
+def test_a_bearing_is_heard_its_onset_delay_after_its_call(method_figure: BearingLog) -> None:
+    with METHOD_FIGURE.open(newline="") as stream:
+        delays = [float(row["onset_delay_s"]) for row in csv.DictReader(stream) if row["call_idx"] == "0"]
+    assert sorted(b.t_s for b in method_figure.calls()[0][1]) == pytest.approx(sorted(delays))

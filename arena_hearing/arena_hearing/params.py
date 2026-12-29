@@ -193,7 +193,7 @@ class TeamBeliefGroup(ParamGroup):
     CALLERS = Param[float]("team_belief.callers", 1.0, "Callers assumed at the start of a search.", constraint=Range(lo=0.0))
     MIN_CALLERS = Param[float]("team_belief.min_callers", 0.1, "Least belief mass kept once every assumed caller is found.", constraint=Range(lo=0.0, lo_open=True))
     CALL_PERIOD_S = Param[float]("team_belief.call_period_s", 15.0, "Call period in s until two calls are heard, then the mean gap between heard calls.", constraint=Range(lo=0.0, lo_open=True))
-    SAME_CALL_S = Param[float]("team_belief.same_call_s", 1.0, "Calls heard closer in time than this in s count as one call.", constraint=Range(lo=0.0))
+    SAME_CALL_S = Param[float]("team_belief.same_call_s", 3.0, "Bearings heard closer in time than this in s count as one call, longer than a call lasts.", constraint=Range(lo=0.0))
 
 
 class HearingModelGroup(ParamGroup):
@@ -201,8 +201,8 @@ class HearingModelGroup(ParamGroup):
     OPENING_LOSS_DB = Param[float]("team_belief.hearing.opening_loss_db", 12.6, "Loss in dB of a call at each opening on its route.", constraint=Range(lo=0.0))
     AMBIENT_DB = Param[float]("team_belief.hearing.ambient_db", 30.0, "Ambient noise level in dB at the listener.")
     DRIVETRAIN_DB = Param[float]("team_belief.hearing.drivetrain_db", 50.0, "Own drivetrain noise in dB at the array while moving.")
-    EVEN_ODDS_MARGIN_DB = Param[float]("team_belief.hearing.even_odds_margin_db", 0.0, "Margin in dB at which half of the calls are heard, fitted on calibration takes.")
-    WIDTH_DB = Param[float]("team_belief.hearing.width_db", 3.0, "Width in dB of the logistic chance of hearing, fitted on calibration takes.", constraint=Range(lo=0.0, lo_open=True))
+    EVEN_ODDS_MARGIN_DB = Param[float]("team_belief.hearing.even_odds_margin_db", 0.0, "Margin in dB at which half of the calls are heard, not fitted yet.")
+    WIDTH_DB = Param[float]("team_belief.hearing.width_db", 3.0, "Width in dB of the logistic chance of hearing, not fitted yet.", constraint=Range(lo=0.0, lo_open=True))
     MOTION_SHIFT_DB = Param[float]("team_belief.hearing.motion_shift_db", 6.0, "Shift in dB of the even-odds margin while the motors run.", constraint=Range(lo=0.0))
 
 

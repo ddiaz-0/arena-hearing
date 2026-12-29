@@ -1,4 +1,4 @@
-"""Team belief over several callers, Eqs. (3) and (4): a log intensity over free and unknown cells that fades to a uniform prior.
+"""Team belief over several callers: a log intensity over free and unknown cells that fades to a uniform prior.
 
 Its sum is the expected number of callers not yet found. A heard bearing weighs each cell by the chance of hearing
 it there times how well the bearing matches the direction the cell's call arrives from; silence lowers each cell
@@ -86,7 +86,7 @@ class TeamBelief:
         self._log *= math.exp(-dt / self.config.fade_s)
 
     def hear(self, listener: str, xy: tuple[float, float], bearing_rad: float, t_s: float, *, workers: Sequence[Worker] = ()) -> None:
-        """Eq. (4) for one heard bearing, map frame."""
+        """One heard bearing, map frame."""
         routes = self._routes_from(xy)
         arrival = np.arctan2(routes.target_y - xy[1], routes.target_x - xy[0])
         error = (bearing_rad - arrival + math.pi) % (2.0 * math.pi) - math.pi
@@ -96,14 +96,15 @@ class TeamBelief:
         self._period.heard(t_s)
 
     def silence(self, listener: str, xy: tuple[float, float], dt: float, *, workers: Sequence[Worker] = ()) -> None:
-        """A listener at xy heard nothing for dt."""
-        self._log -= self._chance(self._routes_from(xy), xy, workers) * dt / self._period.value
+        """A listener at xy heard nothing for the last dt, over which the belief has already faded."""
+        lasting = -self.config.fade_s * math.expm1(-dt / self.config.fade_s)
+        self._log -= self._chance(self._routes_from(xy), xy, workers) * lasting / self._period.value
 
     def find(self) -> None:
         self._found += 1
 
     def intensity(self) -> np.ndarray:
-        """Eq. (3): the expected callers per cell, zero on walls."""
+        """The expected callers per cell, zero on walls."""
         cells = self.graph.cells
         log = np.where(cells, self._log, -np.inf)
         weights = np.exp(log - log[cells].max())
@@ -123,11 +124,18 @@ class PerRobotBelief:
 
     def __init__(self, factory: Callable[[], TeamBelief]) -> None:
         self._factory = factory
+        self._found = 0
         self.beliefs: dict[str, TeamBelief] = {}
+
+    def _fresh(self) -> TeamBelief:
+        belief = self._factory()
+        for _ in range(self._found):
+            belief.find()
+        return belief
 
     def _of(self, listener: str) -> TeamBelief:
         if listener not in self.beliefs:
-            self.beliefs[listener] = self._factory()
+            self.beliefs[listener] = self._fresh()
         return self.beliefs[listener]
 
     def fade(self, dt: float) -> None:
@@ -141,11 +149,13 @@ class PerRobotBelief:
         self._of(listener).silence(listener, xy, dt, workers=workers)
 
     def find(self) -> None:
+        self._found += 1
         for belief in self.beliefs.values():
             belief.find()
 
     def room_mass(self) -> np.ndarray:
-        return np.max(np.stack([belief.room_mass() for belief in self.beliefs.values()]), axis=0)
+        """The uniform prior before any listener reports."""
+        return np.max(np.stack([belief.room_mass() for belief in self.beliefs.values() or (self._fresh(),)]), axis=0)
 
     def best_rooms(self, n: int) -> tuple[int, ...]:
         return _top(self.room_mass(), n)
@@ -156,7 +166,7 @@ def _top(mass: np.ndarray, n: int) -> tuple[int, ...]:
 
 
 def contestants(graph: DoorwayGraph, hearing: HearingModel, config: TeamBeliefConfig) -> Mapping[str, Belief]:
-    """The Hypothesis 1b contestants on one graph: doorway graph, free-space triangulation, belief per robot."""
+    """The compared beliefs on one graph: doorway graph, free-space triangulation, belief per robot."""
     return {
         "doorway_graph": TeamBelief(graph, graph.routes, hearing, config),
         "free_space": TeamBelief(graph, lambda xy: free_space_routes(graph, xy), hearing, config),

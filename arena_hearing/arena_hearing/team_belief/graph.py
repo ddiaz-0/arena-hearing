@@ -1,8 +1,9 @@
 """Doorway graph of a map built during the search: rooms joined by openings, the frontier counting as an opening into unknown space.
 
 Rooms are the 4-connected free cells once opening cells are cut out; opening cells then join their nearest room.
-All unknown cells form one more room. A route from a listener to a cell runs in straight lines between doorway
-centres, so the call reaches the listener through the first doorway of that route seen from the listener.
+The unknown cells behind the frontiers form one more room. A route from a listener to a cell runs in straight lines
+between doorway centres, so the call reaches the listener through the first doorway of that route seen from the
+listener. A cell the listener sees over free cells is heard from where it is, even through a doorway.
 """
 
 from __future__ import annotations
@@ -21,6 +22,15 @@ from arena_hearing.search.frontiers import MapGrid, find_frontiers, label_openin
 
 WALL = -1
 _CROSS = ndimage.generate_binary_structure(2, 1)
+
+
+def _joined(mask: np.ndarray, beside: np.ndarray) -> np.ndarray:
+    """The 4-connected parts of ``mask`` that touch a cell of ``beside``."""
+    labels, n = typing.cast(tuple[np.ndarray, int], ndimage.label(mask, structure=_CROSS))
+    touched = np.zeros(n + 1, dtype=bool)
+    touched[labels[np.asarray(ndimage.binary_dilation(beside, structure=_CROSS), dtype=bool)]] = True
+    touched[0] = False
+    return touched[labels]
 
 
 @attrs.frozen
@@ -60,7 +70,7 @@ class DoorwayGraph:
 
     @property
     def cells(self) -> np.ndarray:
-        """Cells a caller can be in: free and unknown."""
+        """Cells a caller can be in: free, and unknown behind a frontier."""
         return self.room != WALL
 
     @classmethod
@@ -83,10 +93,14 @@ class DoorwayGraph:
             touching = room[np.asarray(ndimage.binary_dilation(cells, structure=_CROSS), dtype=bool)]
             doorway[cells] = len(doorways)
             doorways.append(Doorway(xy=(float(x), float(y)), rooms=tuple(sorted({int(r) for r in touching if r != WALL})), frontier=False))
+        frontier_cells = np.zeros(room.shape, dtype=bool)
         for frontier in find_frontiers(grid, min_frontier_cells):
             rows = np.floor((frontier.cells_xy[:, 1] - grid.origin[1]) / grid.resolution).astype(int)
             cols = np.floor((frontier.cells_xy[:, 0] - grid.origin[0]) / grid.resolution).astype(int)
+            frontier_cells[rows, cols] = True
             doorways.append(Doorway(xy=frontier.goal_xy, rooms=tuple(sorted({int(r) for r in room[rows, cols]} | {n_known})), frontier=True))
+        if n_known:
+            room[grid.unknown & ~_joined(grid.unknown, frontier_cells)] = WALL
         height, width = room.shape
         xs = grid.origin[0] + (np.arange(width) + 0.5) * grid.resolution
         ys = grid.origin[1] + (np.arange(height) + 0.5) * grid.resolution
@@ -103,12 +117,42 @@ class DoorwayGraph:
     def room_at(self, xy: tuple[float, float]) -> int:
         return int(self.room[self.cell_of(xy)])
 
+    def _standing(self, xy: tuple[float, float]) -> tuple[set[int], int]:
+        """Rooms a listener at ``xy`` stands in and the doorway it stands in, -1 for none; raises ValueError where nobody can stand."""
+        cell = self.cell_of(xy)
+        if self.room[cell] == WALL:
+            raise ValueError(f"{xy} lies in no room")
+        own_doorway = int(self.doorway[cell])
+        return {int(self.room[cell])} | (set(self.doorways[own_doorway].rooms) if own_doorway >= 0 else set()), own_doorway
+
+    def opening_at(self, xy: tuple[float, float]) -> int | None:
+        """Doorway a listener at ``xy`` listens at: the nearest one of its room, None in a room without any."""
+        own_rooms, own_doorway = self._standing(xy)
+        if own_doorway >= 0:
+            return own_doorway
+        return min((i for i, d in enumerate(self.doorways) if own_rooms & set(d.rooms)), key=lambda i: math.dist(xy, self.doorways[i].xy), default=None)
+
+    def seen_from(self, xy: tuple[float, float]) -> np.ndarray:
+        """Free cells whose straight line to ``xy`` runs over free cells only."""
+        free, step = self.grid.free, 0.5 * self.grid.resolution
+        distance = np.hypot(self.xs[None, :] - xy[0], self.ys[:, None] - xy[1])
+        n_rays = math.ceil(2.0 * math.pi * float(distance.max()) / self.grid.resolution)
+        angles = 2.0 * math.pi * np.arange(n_rays) / n_rays
+        sight = np.zeros(n_rays)
+        going = np.arange(n_rays)
+        while going.size:
+            rows = np.floor((xy[1] + np.sin(angles[going]) * sight[going] - self.grid.origin[1]) / self.grid.resolution).astype(int)
+            cols = np.floor((xy[0] + np.cos(angles[going]) * sight[going] - self.grid.origin[0]) / self.grid.resolution).astype(int)
+            inside = (rows >= 0) & (rows < free.shape[0]) & (cols >= 0) & (cols < free.shape[1])
+            going, rows, cols = going[inside], rows[inside], cols[inside]
+            going = going[free[rows, cols]]
+            sight[going] += step
+        bearing = np.arctan2(self.ys[:, None] - xy[1], self.xs[None, :] - xy[0])
+        return free & (distance < sight[np.rint(bearing / (2.0 * math.pi) * n_rays).astype(int) % n_rays])
+
     def routes(self, xy: tuple[float, float]) -> Routes:
         """Routes from every cell to a listener at ``xy``; a listener inside a doorway hears the rooms it joins directly."""
-        cell = self.cell_of(xy)
-        own_doorway = int(self.doorway[cell])
-        own_rooms = {int(self.room[cell])} | (set(self.doorways[own_doorway].rooms) if own_doorway >= 0 else set())
-        own_rooms.discard(WALL)
+        own_rooms, own_doorway = self._standing(xy)
         reach = self._reach(xy, own_rooms, own_doorway)
         gx, gy = np.meshgrid(self.xs, self.ys)
         distance = np.full(self.room.shape, np.inf)
@@ -130,6 +174,9 @@ class DoorwayGraph:
             openings[cells] = np.array([hops for _, (_, hops, _) in entries])[best]
             first = np.array([self.doorways[first].xy for _, (_, _, first) in entries])[best]
             target_x[cells], target_y[cells] = first[:, 0], first[:, 1]
+        seen = self.seen_from(xy)
+        distance[seen] = np.hypot(gx[seen] - xy[0], gy[seen] - xy[1])
+        target_x[seen], target_y[seen] = gx[seen], gy[seen]
         return Routes(distance=distance, openings=openings, target_x=target_x, target_y=target_y)
 
     def _reach(self, xy: tuple[float, float], own_rooms: set[int], own_doorway: int) -> dict[int, tuple[float, int, int]]:

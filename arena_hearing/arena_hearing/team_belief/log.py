@@ -1,11 +1,13 @@
 """Logged bearings of stopped listeners: listen intervals, heard bearings, optional caller truth and the map they were heard on.
 
 A log directory holds listens.parquet, bearings.parquet, callers.parquet (truth, may be empty) and map.npz in the
-OccupancySnapshot layout of tools/replay_belief.py. Bearings are map-frame, CCW from +x.
+OccupancySnapshot layout of tools/replay_belief.py plus occupied_threshold. Bearings are map-frame, CCW from +x.
 """
 
 from __future__ import annotations
 
+import itertools
+import math
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -34,16 +36,24 @@ class Listen:
     x: float
     y: float
 
+    def __attrs_post_init__(self) -> None:
+        if not all(map(math.isfinite, (self.start_s, self.end_s, self.x, self.y))) or self.end_s < self.start_s:
+            raise ValueError(f"{self} is no interval at a place")
+
 
 @attrs.frozen
 class HeardBearing:
-    """One call heard by one listener; call and caller label the played call and never reach a belief."""
+    """One call heard by one listener; call (unique in a log) and caller label the played call and never reach a belief."""
 
     listener: str
     call: int
     caller: str
     t_s: float
     bearing_rad: float
+
+    def __attrs_post_init__(self) -> None:
+        if not math.isfinite(self.bearing_rad):
+            raise ValueError(f"{self} has no bearing")
 
 
 @attrs.frozen
@@ -67,7 +77,7 @@ def _write(path: Path, rows: Sequence[object], cls: type) -> None:
 
 @attrs.frozen
 class BearingLog:
-    """Every heard bearing lies inside a listen of its own listener."""
+    """Every heard bearing lies inside a listen of its own listener, a listener listens at one place at a time and a call has one caller."""
 
     grid: MapGrid
     listens: tuple[Listen, ...]
@@ -75,8 +85,14 @@ class BearingLog:
     callers: tuple[Caller, ...]
 
     def __attrs_post_init__(self) -> None:
+        for before, after in itertools.pairwise(sorted(self.listens, key=lambda listen: (listen.listener, listen.start_s))):
+            if before.listener == after.listener and after.start_s < before.end_s:
+                raise ValueError(f"two listens of {after.listener} overlap at {after.start_s} s")
+        caller_of: dict[int, str] = {}
         for bearing in self.bearings:
             self.listen_of(bearing)
+            if caller_of.setdefault(bearing.call, bearing.caller) != bearing.caller:
+                raise ValueError(f"call {bearing.call} has two callers, {caller_of[bearing.call]} and {bearing.caller}")
 
     def listen_of(self, bearing: HeardBearing) -> Listen:
         """Raises ValueError for a bearing outside every listen of its listener."""
@@ -97,7 +113,7 @@ class BearingLog:
         _write(directory / LISTENS, self.listens, Listen)
         _write(directory / BEARINGS, self.bearings, HeardBearing)
         _write(directory / CALLERS, self.callers, Caller)
-        np.savez(directory / MAP, occupancy=self.grid.data.astype(np.int8), resolution=self.grid.resolution, origin=np.asarray(self.grid.origin), frame_id=MapGroup.FRAME.parsed_default())
+        np.savez(directory / MAP, occupancy=self.grid.data.astype(np.int8), resolution=self.grid.resolution, origin=np.asarray(self.grid.origin), frame_id=MapGroup.FRAME.parsed_default(), occupied_threshold=self.grid.occupied_threshold)
 
     @classmethod
     def read(cls, directory: Path) -> BearingLog:
@@ -110,5 +126,5 @@ class BearingLog:
             raise FileNotFoundError(f"{path} is missing")
         with np.load(path) as data:
             origin = np.asarray(data["origin"], dtype=np.float64)
-            grid = MapGrid(data=np.asarray(data["occupancy"], dtype=np.int8), origin=(float(origin[0]), float(origin[1])), resolution=float(data["resolution"]), occupied_threshold=MapGroup.OCCUPIED_THRESHOLD.parsed_default())
+            grid = MapGrid(data=np.asarray(data["occupancy"], dtype=np.int8), origin=(float(origin[0]), float(origin[1])), resolution=float(data["resolution"]), occupied_threshold=int(data["occupied_threshold"]))
         return cls(grid=grid, listens=listens, bearings=bearings, callers=callers)

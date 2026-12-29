@@ -1,7 +1,7 @@
 """Replay of one bearing log through the doorway graph, free-space triangulation and a belief per robot, run from a source checkout: python3 arena_hearing/tools/replay_team_belief.py LOG.
 
-Prints, per belief, the share of calls heard at two or more openings after which the rooms of the logged callers
-held the most belief (the Hypothesis 1b outcome), and with --out draws the final belief of each beside the map.
+Prints, per belief, the share of calls heard at two or more different openings after which the rooms of the logged callers
+held the most belief, and with --out draws the final belief of each beside the map.
 LOG is a log directory (layout in arena_hearing/team_belief/log.py) or a pilot render CSV with its world.yaml beside it.
 """
 
@@ -63,7 +63,7 @@ def render(log: BearingLog, graph: DoorwayGraph, beliefs: dict[str, Belief], out
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("log", type=Path, metavar="LOG", help="directory of a bearing log, or a pilot render CSV")
-    parser.add_argument("--min-listeners", type=int, default=2, help="openings a call must be heard at to count")
+    parser.add_argument("--min-openings", type=int, default=2, help="different openings a call must be heard at to count")
     parser.add_argument("--out", type=Path, default=None, help="figure path, no figure without it")
     args = parser.parse_args(argv)
 
@@ -71,9 +71,9 @@ def main(argv: list[str] | None = None) -> int:
     graph = default_graph(log.grid)
     beliefs = dict(contestants(graph, configure(HearingModel, HearingModelGroup), configure(TeamBeliefConfig, TeamBeliefGroup)))
     scores = replay(log, graph, beliefs)
-    print(f"{len(log.bearings)} bearings, {len(scores)} calls, {sum(s.listeners >= args.min_listeners for s in scores)} heard at >= {args.min_listeners} openings, {graph.n_rooms - 1} rooms, {len(graph.doorways)} doorways")
+    print(f"{len(log.bearings)} bearings, {len(scores)} calls, {sum(s.openings >= args.min_openings for s in scores)} heard at >= {args.min_openings} openings, {graph.n_rooms - 1} rooms, {len(graph.doorways)} doorways")
     for name in beliefs:
-        print(f"  {name:14s} true room has the most belief after {share(scores, name, min_listeners=args.min_listeners):.2f} of those calls")
+        print(f"  {name:14s} true room has the most belief after {share(scores, name, min_openings=args.min_openings):.2f} of those calls")
     if args.out is not None:
         print(f"wrote {render(log, graph, beliefs, args.out)}")
     return 0

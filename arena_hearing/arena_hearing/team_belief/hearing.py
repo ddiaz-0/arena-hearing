@@ -1,4 +1,4 @@
-"""Chance that a stopped or moving listener hears a call: margin of the call over all noise at the listener, Eqs. (1) and (2)."""
+"""Chance that a stopped or moving listener hears a call: logistic in the margin of the call over all noise at the listener."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from collections.abc import Sequence
 
 import attrs
 import numpy as np
+from scipy import special
 
 
 @attrs.frozen
@@ -37,10 +38,10 @@ class HearingModel:
         return 10.0 * math.log10(sum(10.0 ** (level / 10.0) for level in levels))
 
     def margin(self, distance: np.ndarray, openings: np.ndarray, listener_xy: tuple[float, float], *, workers: Sequence[Worker] = (), moving: bool = False) -> np.ndarray:
-        """Eq. (1) per cell, -inf where the route distance is infinite."""
+        """Margin in dB per cell, -inf where the route distance is infinite."""
         return self.call_level_db - _spread_db(distance) - openings * self.opening_loss_db - self.noise_db(listener_xy, workers=workers, moving=moving)
 
     def chance(self, margin: np.ndarray, *, moving: bool = False) -> np.ndarray:
-        """Eq. (2), logistic in the margin."""
+        """Logistic in the margin."""
         shift = self.even_odds_margin_db + (self.motion_shift_db if moving else 0.0)
-        return 0.5 * (1.0 + np.tanh(0.5 * (margin - shift) / self.width_db))
+        return special.expit((margin - shift) / self.width_db)
