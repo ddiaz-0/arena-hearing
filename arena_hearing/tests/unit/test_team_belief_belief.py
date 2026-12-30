@@ -215,3 +215,11 @@ def test_the_belief_of_a_lone_robot_equals_the_team_belief(building: Callable[[]
         belief.fade(30.0)
         belief.silence("l1", L1, 30.0)
     np.testing.assert_allclose(robots.room_mass(), team.room_mass())
+
+
+def test_by_default_late_onsets_of_one_call_do_not_shorten_the_call_period() -> None:
+    period = CallPeriod(prior_s=15.0, same_call_s=TeamBeliefGroup.SAME_CALL_S.default)
+    for start in (0.0, 10.0, 20.0):
+        for onset in (0.3, 1.7):
+            period.heard(start + onset)
+    assert period.value == pytest.approx(10.0)

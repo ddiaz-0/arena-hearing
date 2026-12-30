@@ -241,10 +241,6 @@ placed 10 s apart. The tool prints, for each belief, the share of calls heard at
 two or more different openings after which the callers' rooms held the most
 belief. A listener listens at the nearest opening of its own room.
 
-`tests/data/method_figure` holds one such render: 20 calls of one caller, heard
-by three listeners. One of them stands in the caller's room, so all three beliefs
-find the room after every call and this log does not rank them.
-
 ## Search driver
 
 `hearing_search_driver` looks for a calling person on a map the robot builds
