@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import math
-
 from collections.abc import Callable
 
 import numpy as np
@@ -9,8 +8,8 @@ import pytest
 from arena_rclpy_mixins.params import configure
 
 from arena_hearing.params import HearingModelGroup, TeamBeliefGroup
-from arena_hearing.team_belief.belief import CallPeriod, PerRobotBelief, TeamBelief, TeamBeliefConfig, contestants
 from arena_hearing.search.frontiers import MapGrid
+from arena_hearing.team_belief.belief import CallPeriod, PerRobotBelief, TeamBelief, TeamBeliefConfig, contestants
 from arena_hearing.team_belief.graph import DoorwayGraph, free_space_routes
 from arena_hearing.team_belief.hearing import HearingModel, Worker
 
